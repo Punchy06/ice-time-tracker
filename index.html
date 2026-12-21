@@ -69,6 +69,11 @@ input[type=text],input[type=date],input:not([type]){width:100%;background:var(--
 .pl.on .cur{font-size:36px;font-weight:900;color:#fff;line-height:1.1}
 .pl.on .tot,.pl.on .tot b{color:#eafff0}
 .pl:active{transform:scale(.98)}
+.pl.on.held{background:#7a4a06;border-color:#f59e0b}
+.pl.on.held .tot,.pl.on.held .tot b{color:#fff3dc}
+.play{display:block;width:100%;border:0;border-radius:14px;padding:16px;margin-bottom:12px;font:inherit;font-size:19px;font-weight:900;cursor:pointer;touch-action:manipulation;font-variant-numeric:tabular-nums;background:#b91c1c;color:#fff}
+.play.stopped{background:#f59e0b;color:#241500}
+.held-tag{color:#f59e0b;font-weight:800;font-size:14px;white-space:nowrap}
 .tablewrap{overflow-x:auto;background:var(--card);border-radius:14px;margin-bottom:10px}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th,td{padding:10px 10px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
@@ -130,7 +135,7 @@ const KEY = IS_TEST ? 'iceTime.test.v1' : 'iceTime.v1';
 const MAX_ON = 3;                       // most players that can be on the ice (timing) at once
 const PER = ['P1', 'P2', 'P3', 'OT'];
 
-// db = { team, players: [{id, name, gone?}], games: [{id, opponent, date, created, updated, p, roster: [pid], shifts: [{id, pid, p, start, end|null}], undo: []}] }
+// db = { team, players: [{id, name, gone?}], games: [{id, opponent, date, created, updated, p, roster: [pid], shifts: [{id, pid, p, start, end|null}], pauses: [{start, end|null}], undo: []}] }
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
@@ -196,12 +201,34 @@ function addPlayers(text) {
   save();
   return ids;
 }
+// Play stoppages. A stoppage belongs to the game, not to a player: shifts carry on through it,
+// and the stopped time is simply not counted.
+const pausesOf = g => g.pauses || (g.pauses = []);
+const stoppage = g => pausesOf(g).find(p => p.end == null);
+// Playing time between two moments: real time minus any stoppages in between.
+function played(g, from, to, now = Date.now()) {
+  let ms = to - from;
+  for (const p of pausesOf(g)) ms -= Math.max(0, Math.min(to, p.end ?? now) - Math.max(from, p.start));
+  return Math.max(0, ms);
+}
+const shiftLen = (g, s, now = Date.now()) => played(g, s.start, s.end ?? now, now);
+// The moment a shift that began at "start" reaches "ms" of playing time.
+function endFor(g, start, ms) {
+  let t = start;
+  for (const p of [...pausesOf(g)].sort((a, b) => a.start - b.start)) {
+    if ((p.end ?? Infinity) <= t) continue;
+    const before = Math.max(0, p.start - t);
+    if (before >= ms) break;
+    ms -= before; t = p.end ?? Infinity;
+  }
+  return t + ms;
+}
 function pstats(g, pid, now = Date.now()) {
   let total = 0, long = 0, lastEnd = 0, run = null, n = 0;
   const byP = [0, 0, 0, 0];
   for (const s of g.shifts) {
     if (s.pid !== pid) continue;
-    const d = (s.end ?? now) - s.start;
+    const d = shiftLen(g, s, now);
     n++; total += d; long = Math.max(long, d); byP[s.p - 1] += d;
     if (s.end == null) run = s; else lastEnd = Math.max(lastEnd, s.end);
   }
@@ -259,7 +286,7 @@ function viewGames() {
     h += `<div class="card game" onclick="go('live','${g.id}')">
       <div><div class="opp">vs ${esc(g.opponent || 'Opponent')}</div>
       <div class="meta">${esc(g.date || 'No date')} · ${plural(g.roster.length, 'player')} · ${plural(g.shifts.length, 'shift')}</div></div>
-      ${live ? '<span class="live">● ON ICE</span>' : '<span class="chev">›</span>'}</div>`;
+      ${live ? (stoppage(g) ? '<span class="held-tag">⏸ STOPPED</span>' : '<span class="live">● ON ICE</span>') : '<span class="chev">›</span>'}</div>`;
   }
   return h;
 }
@@ -301,7 +328,7 @@ function saveGame() {
   const roster = [...d.sel].sort((a, b) => order(a) - order(b));
   let g = G();
   if (g) Object.assign(g, { opponent: d.opponent, date: d.date, roster });
-  else { g = { id: uid(), opponent: d.opponent, date: d.date, created: Date.now(), p: 1, roster, shifts: [], undo: [] }; db.games.push(g); }
+  else { g = { id: uid(), opponent: d.opponent, date: d.date, created: Date.now(), p: 1, roster, shifts: [], pauses: [], undo: [] }; db.games.push(g); }
   touch(g); save(); go('live', g.id);
 }
 async function delGame() {
@@ -314,36 +341,54 @@ async function delGame() {
 function viewLive() {
   const g = G(), now = Date.now();
   const on = g.shifts.filter(s => s.end == null).length;
-  const last = g.undo[g.undo.length - 1];
+  const last = g.undo[g.undo.length - 1], stop = stoppage(g);
   let h = `<div class="bar"><button class="icon" onclick="go('games')" aria-label="Back">‹</button><h2>vs ${esc(g.opponent || 'Opponent')}</h2>
     <button class="icon" onclick="go('edit','${g.id}')" aria-label="Edit game">✎</button><button class="icon" onclick="go('report','${g.id}')" aria-label="Game summary">📄</button></div>
   <div class="seg">${PER.map((t, i) => `<button class="${g.p === i + 1 ? 'sel' : ''}" onclick="setP(${i + 1})">${t}</button>`).join('')}</div>
   <div class="onice ${on >= MAX_ON ? 'full' : ''}">On ice <b>${on}</b> of ${MAX_ON}</div>
+  <button class="play ${stop ? 'stopped' : ''}" onclick="togglePlay()">${stop ? `▶ Resume play · stopped <span data-tick="stop:">${fmt(now - stop.start)}</span>` : '⏸ Play stoppage'}</button>
   <div class="players">`;
   for (const pid of g.roster) {
     const st = pstats(g, pid, now), run = !!st.run;
-    h += `<button class="pl ${run ? 'on' : ''}" onclick="tap('${pid}')">
+    h += `<button class="pl ${run ? 'on' : ''} ${run && stop ? 'held' : ''}" onclick="tap('${pid}')">
       <div class="nm">${esc(pname(pid))}</div>
-      <div class="cur" data-tick="${run ? 'cur' : 'rest'}:${pid}">${run ? fmt(now - st.run.start) : restText(st, now)}</div>
+      <div class="cur" data-tick="${run ? 'cur' : 'rest'}:${pid}">${run ? fmt(shiftLen(g, st.run, now)) : restText(st, now)}</div>
       <div class="tot">TOI <b data-tick="tot:${pid}">${fmt(st.total)}</b> · ${plural(st.shifts, 'shift')}</div></button>`;
   }
   h += `</div>
   <div class="row"><button class="btn" ${on ? '' : 'disabled'} onclick="stopAll()">■ Stop all</button>
     <button class="btn" ${last ? '' : 'disabled'} onclick="undo()">↶ Undo${last ? ' ' + esc(undoLabel(last)) : ''}</button></div>
-  <div class="note">Tap a player when they go on the ice and again when they come off. Each shift starts from 0:00; TOI is their total for the game. Up to ${MAX_ON} players can be on at once. Changing the period takes everyone off. Timers keep running if the screen turns off or you leave the app.</div>
+  <div class="note">Tap a player when they go on the ice and again when they come off. Each shift starts from 0:00; TOI is their total for the game. At a whistle, tap <b>Play stoppage</b>: clocks pause and shifts carry on when you tap <b>Resume play</b>. You can still change players during a stoppage. Up to ${MAX_ON} players can be on at once. Changing the period takes everyone off. Timers keep running if the screen turns off or you leave the app.</div>
   <button class="btn block" onclick="go('report','${g.id}')">📄 Game summary</button>`;
   return h;
 }
 function undoLabel(u) {
   if (u.k === 'stopall') return 'stop all';
+  if (u.k === 'pause') return 'stoppage';
+  if (u.k === 'resume') return 'resume';
   return `${u.k} ${pname(u.pid)}`;
 }
 function pushUndo(g, u) { g.undo.push(u); if (g.undo.length > 100) g.undo.shift(); }
+function togglePlay() {
+  const g = G(), now = Date.now(), stop = stoppage(g);
+  if (stop) stop.end = now; else pausesOf(g).push({ start: now, end: null });
+  pushUndo(g, { k: stop ? 'resume' : 'pause' });
+  buzz(stop ? 30 : [30, 50, 30]); touch(g); save(); render();
+}
+// Someone put on and taken off within the same stoppage never played, so that isn't a shift.
+function dropUnplayed(g, shifts) {
+  const stop = stoppage(g);
+  const none = stop ? shifts.filter(s => s.start >= stop.start) : [];
+  none.forEach(s => { g.shifts = g.shifts.filter(x => x !== s); dropUndo(g, s.id); });
+  return shifts.filter(s => !none.includes(s));
+}
 function tap(pid) {
   const g = G(), now = Date.now();
   const run = g.shifts.find(s => s.pid === pid && s.end == null);
   if (run) {
-    run.end = now; pushUndo(g, { k: 'stop', pid, sid: run.id }); buzz(15);
+    run.end = now; buzz(15);
+    if (dropUnplayed(g, [run]).length) pushUndo(g, { k: 'stop', pid, sid: run.id });
+    else toast(`${pname(pid)} is off. No play, so no shift counted.`);
   } else {
     if (g.shifts.filter(s => s.end == null).length >= MAX_ON) { toast(`${MAX_ON} players are already on. Tap one to take them off first.`); buzz([40, 60, 40]); return; }
     const s = { id: uid(), pid, p: g.p, start: now, end: null };
@@ -356,13 +401,16 @@ function stopAll() {
   const run = g.shifts.filter(s => s.end == null);
   if (!run.length) return;
   run.forEach(s => { s.end = now; });
-  pushUndo(g, { k: 'stopall', sids: run.map(s => s.id) });
+  const kept = dropUnplayed(g, run);
+  if (kept.length) pushUndo(g, { k: 'stopall', sids: kept.map(s => s.id) });
   touch(g); save(); render(); toast(`Took ${plural(run.length, 'player')} off`);
 }
 function undo() {
   const g = G(), u = g.undo.pop();
   if (!u) return;
-  if (u.k === 'start') g.shifts = g.shifts.filter(s => s.id !== u.sid);
+  if (u.k === 'pause') pausesOf(g).pop();
+  else if (u.k === 'resume') { const p = pausesOf(g).at(-1); if (p) p.end = null; }
+  else if (u.k === 'start') g.shifts = g.shifts.filter(s => s.id !== u.sid);
   else {
     const ids = u.sids || [u.sid];
     const on = g.shifts.filter(s => s.end == null).length;
@@ -376,6 +424,7 @@ function setP(p) {
   if (g.p === p) return;
   const now = Date.now(), run = g.shifts.filter(s => s.end == null);
   run.forEach(s => { s.end = now; });
+  dropUnplayed(g, run);
   g.p = p; touch(g); save(); render();
   toast(run.length ? `${PER[p - 1]}: took ${plural(run.length, 'player')} off` : PER[p - 1]);
 }
@@ -385,8 +434,10 @@ setInterval(() => {
   const g = G(); if (!g) return;
   const now = Date.now();
   document.querySelectorAll('[data-tick]').forEach(el => {
-    const [k, pid] = el.dataset.tick.split(':'), st = pstats(g, pid, now);
-    el.textContent = k === 'cur' ? (st.run ? fmt(now - st.run.start) : '') : k === 'tot' ? fmt(st.total) : restText(st, now);
+    const [k, pid] = el.dataset.tick.split(':');
+    if (k === 'stop') { const p = stoppage(g); if (p) el.textContent = fmt(now - p.start); return; }
+    const st = pstats(g, pid, now);
+    el.textContent = k === 'cur' ? (st.run ? fmt(shiftLen(g, st.run, now)) : '') : k === 'tot' ? fmt(st.total) : restText(st, now);
   });
 }, 250);
 
@@ -407,7 +458,7 @@ function viewReport() {
     ${rows.map(r => `<tr class="fix" onclick="openShifts('${r.pid}')"><td>${esc(r.name)} <span class="noprint pen">✎</span></td><td>${fmt(r.total)}</td><td>${r.shifts}</td><td>${fmt(r.avg)}</td><td>${fmt(r.long)}</td>${per.map((p, i) => `<td>${fmt(r.byP[i])}</td>`).join('')}</tr>`).join('')}
   </table></div>
   <div class="note noprint">Tap a player to see their shifts and fix one, for example a shift left running by mistake.</div>
-  <div class="note">TOI is time on ice by the clock you see (real time, including stoppages while the player was on).</div>
+  <div class="note">TOI is time on ice while play was going. Time during a Play stoppage isn't counted.</div>
   <div class="row noprint"><button class="btn primary" onclick="shareReport()">Share image</button><button class="btn" onclick="window.print()">Print / PDF</button></div>`;
 }
 // ---------------------------------------------------------------- fixing shifts
@@ -419,7 +470,7 @@ function viewShifts() {
     <div class="sub">vs ${esc(g.opponent || 'Opponent')} · TOI ${fmt(pstats(g, pid, now).total)}</div>`;
   if (!sh.length) h += `<div class="empty">No shifts for this player.</div>`;
   sh.forEach((s, i) => {
-    const run = s.end == null, len = (s.end ?? now) - s.start;
+    const run = s.end == null, len = shiftLen(g, s, now);
     h += `<div class="card shift"><div class="shrow"><div><b>Shift ${i + 1}</b> · ${PER[s.p - 1]}
       <div class="meta">On ${clock(s.start)} · ${run ? '<span class="live">still on</span>' : 'off ' + clock(s.end)}</div></div>
       <div class="len">${fmt(len)}</div></div>
@@ -438,19 +489,19 @@ function parseLen(v) {
 const dropUndo = (g, sid) => { g.undo = g.undo.filter(u => u.sid !== sid && !(u.sids || []).includes(sid)); };
 async function editShift(sid) {
   const g = G(), s = g.shifts.find(x => x.id === sid), now = Date.now();
-  const v = await askText('Change shift length', s.end == null ? 'This player is still on. Saving a length takes them off.' : 'Minutes:seconds, e.g. 0:45', fmt((s.end ?? now) - s.start), '0:45');
+  const v = await askText('Change shift length', s.end == null ? 'This player is still on. Saving a length takes them off.' : 'Minutes:seconds, e.g. 0:45', fmt(shiftLen(g, s, now)), '0:45');
   if (v == null) return;
   const ms = parseLen(v);
   if (!ms) { toast('Enter a length like 0:45'); return; }
-  const end = s.start + ms;
-  if (end > now) { toast(`Too long: they went on only ${fmt(now - s.start)} ago`); return; }
+  const end = endFor(g, s.start, ms);
+  if (end > now) { toast(`Too long: only ${fmt(played(g, s.start, now, now))} of play since they went on`); return; }
   const next = g.shifts.find(x => x.pid === s.pid && x.start > s.start && x.start < end);
   if (next) { toast(`Too long: it would run into their next shift (on at ${clock(next.start)})`); return; }
   s.end = end; dropUndo(g, sid); touch(g); save(); render(); toast('Shift updated');
 }
 async function deleteShift(sid) {
   const g = G(), s = g.shifts.find(x => x.id === sid);
-  if (!await askOk('Delete this shift?', `${fmt((s.end ?? Date.now()) - s.start)} will be taken off ${pname(s.pid)}'s TOI.`, 'Delete', true)) return;
+  if (!await askOk('Delete this shift?', `${fmt(shiftLen(g, s))} will be taken off ${pname(s.pid)}'s TOI.`, 'Delete', true)) return;
   g.shifts = g.shifts.filter(x => x !== s); dropUndo(g, sid); touch(g); save(); render(); toast('Shift deleted');
 }
 
@@ -576,7 +627,7 @@ function exportShifts() {
     const n = {};
     for (const s of [...g.shifts].sort((a, b) => a.start - b.start)) {
       n[s.pid] = (n[s.pid] || 0) + 1;
-      const len = (s.end ?? Date.now()) - s.start;
+      const len = shiftLen(g, s);
       rows.push([g.date, g.opponent, pname(s.pid), PER[s.p - 1], n[s.pid], clock(s.start), s.end ? clock(s.end) : 'still on', fmt(len), Math.round(len / 1000)]);
     }
   }
@@ -596,7 +647,7 @@ async function restore(input) {
       if (!await dialog({ title: `This file came from ${from}`, text: `You're about to bring it into ${into}. Continue only if that's what you meant.`, ok: 'Continue', danger: true })) return;
     }
     if (!await askOk('Replace everything?', `This device's ${plural(db.games.length, 'game')} and ${plural(db.players.length, 'player')} will be replaced by the backup's ${plural(raw.games.length, 'game')}.`, 'Replace', true)) return;
-    db = { team: raw.team || '', players: raw.players, games: raw.games.map(g => ({ undo: [], p: 1, roster: [], shifts: [], ...g })) };
+    db = { team: raw.team || '', players: raw.players, games: raw.games.map(g => ({ undo: [], p: 1, roster: [], shifts: [], pauses: [], ...g })) };
     save(); go('games'); toast('Backup restored');
   } catch (e) { toast("That file isn't an Ice Time backup"); }
 }
