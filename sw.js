@@ -1,5 +1,5 @@
 // Offline support. Bump VERSION whenever you publish a change.
-const VERSION = 'v1';
+const VERSION = 'v2';
 
 // All your GitHub Pages apps (and their TEST copies) share one web address (github.io), so they
 // share offline storage. Each copy names its storage after its own folder and only ever cleans up
