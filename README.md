@@ -35,10 +35,11 @@ You need an internet connection the first time only.
 |---|---|
 | **P1 · P2 · P3 · OT** | The current period. Changing the period takes everyone off the ice. |
 | **On ice 2 of 3** | How many players are being timed right now. |
+| **⏸ Play stoppage** / **▶ Resume play** | Pauses every clock at a whistle, then carries on from the same time at the faceoff. See [Play stoppages](#play-stoppages). |
 | **Player buttons** | Tap to put a player on the ice (the button turns **green** and the shift clock starts at 0:00). Tap again to take them off. |
 | **TOI** | The player's total time on ice for this game, including the shift in progress. |
 | **Off · rest 1:20** | How long a player has been off since their last shift. |
-| **■ Stop all** | Takes everyone off at once, for example at a whistle before a line change. |
+| **■ Stop all** | Takes everyone off and ends their shifts, for example at a full line change. For a whistle, use **Play stoppage** instead. |
 | **↶ Undo** | Reverses the last tap. It names the tap, for example "Undo start #7". |
 | **📄** | Game summary. |
 
@@ -47,7 +48,16 @@ You need an internet connection the first time only.
 - Up to **3 players** can be on the ice at once. To put a 4th player on, tap one of the others off first.
 - Timers keep running if the screen turns off, you switch apps, or you go back to the game list. Games with players still on show **● ON ICE** in the list.
 - The screen stays on while the timing screen is open.
-- Times are real time, so they include stoppages while a player is on the ice.
+- Time on ice counts only while play is going, as long as you tap **Play stoppage** at each whistle.
+
+### Play stoppages
+
+1. At the whistle, tap **⏸ Play stoppage**. Players on the ice turn **amber** and their clocks pause. Their shifts don't end.
+2. When the puck drops, tap **▶ Resume play**. The same shifts carry on from where they paused.
+
+You can change players during a stoppage. A player you tap off ends their shift. A player you tap on waits at 0:00 until play resumes. Someone tapped on and off in the same stoppage isn't counted as a shift.
+
+If you change the period during a stoppage, the clocks stay paused, so you can put players on and tap **Resume play** at the opening faceoff.
 
 ---
 
@@ -69,7 +79,7 @@ Forgot to tap a player off? In the game summary, **tap the player's row** to see
 - **Change length**: type the correct length, for example `0:45` (or just `45` for seconds). The time they went on stays the same and the time they came off moves. If the player is still on, saving a length takes them off.
 - **Delete**: removes the shift and its time from their TOI.
 
-A shift can't be made longer than the time since it started, or long enough to run into the player's next shift.
+The length is playing time, so stoppages aren't part of it. A shift can't be made longer than the play since it started, or long enough to run into the player's next shift.
 
 ---
 
@@ -91,7 +101,7 @@ A jersey number is enough. For youth teams, **numbers are recommended over names
 |---|---|
 | **Team name** | Shown on game summaries. |
 | **Ice time by game (CSV)** | One row per player per game. Opens in Excel or Google Sheets. |
-| **Shift-by-shift log (CSV)** | Every shift with its period, on/off times and length. |
+| **Shift-by-shift log (CSV)** | Every shift with its period, on/off times and length. The length leaves out stoppages, so it can be shorter than the gap between on and off. |
 | **Full backup (.json)** | Everything: players and games. |
 | **Restore from backup** | Replaces **all** data on this device with a backup file. |
 | **Delete all games** | Removes every game. Players are kept. |
@@ -105,6 +115,7 @@ A jersey number is enough. For youth teams, **numbers are recommended over names
 | Problem | Fix |
 |---|---|
 | A 4th player won't go on | Only 3 can be on at once. Tap one of the green players off first. |
+| The clocks aren't moving | Play is stopped. Tap **▶ Resume play**. |
 | Tapped the wrong player | Tap **↶ Undo**. |
 | A player was left on by mistake | Open **📄 Game summary**, tap the player, and use **Change length** on that shift. See [Fixing a shift](#fixing-a-shift). |
 | No **Install app** option | Make sure you're in Chrome (not an in-app browser), then reload the page. |
